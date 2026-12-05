@@ -18,6 +18,7 @@ const char *antenna_div_unavailable_reason(void);
 void antenna_div_set_mode(enum antenna_div_mode mode);
 enum antenna_div_mode antenna_div_get_mode(void);
 uint8_t antenna_div_current_antenna(void);
+const char *antenna_div_mode_command_name(enum antenna_div_mode mode);
 
 /* Called after an accepted ESB frame; gap marks a sequence gap before it. */
 void antenna_div_note_packet(uint8_t tracker_id, int8_t rssi, bool gap);
@@ -51,6 +52,12 @@ static inline enum antenna_div_mode antenna_div_get_mode(void)
 static inline uint8_t antenna_div_current_antenna(void)
 {
 	return 0U;
+}
+
+static inline const char *antenna_div_mode_command_name(enum antenna_div_mode mode)
+{
+	(void)mode;
+	return "set_ant_off";
 }
 
 static inline void antenna_div_note_packet(uint8_t tracker_id, int8_t rssi, bool gap)

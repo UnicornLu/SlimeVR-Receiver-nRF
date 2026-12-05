@@ -45,7 +45,11 @@
 		ctx-gpios = <&gpio0 30 GPIO_ACTIVE_HIGH>;
 		ctx-settle-time-us = <23>;
 		crx-gpios = <&gpio0 29 GPIO_ACTIVE_HIGH>;
-		crx-settle-time-us = <5>;
+		/* RX dwell: pull the LNA up 10 us ahead of the preamble. SE2431L
+		 * settles in about 1 us; the extra margin absorbs MPSL FEM timer
+		 * jitter. Keep below rssi_scan_fem's 140 us bound.
+		 */
+		crx-settle-time-us = <10>;
 		tx-gain-db = <23>;
 		rx-gain-db = <12>;
 	};
