@@ -1432,7 +1432,7 @@ CONFIG_ANT_DIV_MAX_FEM_OUTPUT_DBM=24
 ### 7.2 运行期
 - `antdiv status` 打印模式、当前天线、每个 tracker 两根天线的 RSSI、采样数、丢包数、差值。
 - 子命令：ant1、ant2、window、alt、off、reset。
-- `set_ant_A` / `set_ant_B` 直接锁到某一根天线，`set_ant_auto` 恢复自动轮换；每次 GPIO 电平真正变化都会打印 `ant_now_A` 或 `ant_now_B`。
+- `set_ant_A` / `set_ant_B` 直接锁到某一根天线，`set_ant_auto` 恢复自动轮换；每次 GPIO 电平真正变化都会打印 `ant_now_A` 或 `ant_now_B`，后面跟上刚离开那根天线测到的平均 RSSI（如 `ant_now_B rssi_A=-43`，该口还没有样本时是 `rssi_A=na`）。
 - `info` 在原有信息末尾追加 `ant_mode: set_ant_A|set_ant_B|set_ant_auto|set_ant_off`。
 - 本文第 5.8 节内嵌的 console/antenna_div 片段是基础版；`ant_now_*` 打印与 `antenna_div_mode_command_name()` 以分支源码 `src/connection/antenna_div.c`、`src/console.c` 为准。
 - 若打印 Antenna diversity unavailable，说明 DT 没节点、GPIO 没拿到或写 GPIO 失败（失败会锁存到重启）。

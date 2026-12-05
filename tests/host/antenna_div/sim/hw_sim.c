@@ -906,6 +906,36 @@ static void test_auto_recovers_rx_after_failed_restart(void)
 	CHECK_EQ(antenna_div_available(), 1, "RX restart recovered the module");
 	CHECK_EQ(antdiv_stub.start_rx_calls > 1, 1, "restart was retried");
 }
+
+static void test_ant_now_reports_rssi(void)
+{
+	printf("\n[log] a switch reports the RSSI of the port being left\n");
+	begin(ANTENNA_DIV_MODE_LOCK_ANT1, 0u);
+	antdiv_stub.radio_begin_ret = 0;
+	antdiv_stub.stop_rx_ret = 0;
+	antdiv_stub.start_rx_ret = 0;
+
+	for (int i = 0; i < 8; i++) {
+		hw_note(0, -40, false);
+	}
+
+	antdiv_stub.log_len = 0;
+	antdiv_stub.log[0] = '\0';
+	antenna_div_set_mode(ANTENNA_DIV_MODE_LOCK_ANT2);
+	printf("%s", antdiv_stub.log);
+
+	CHECK_EQ(current_ant, 1, "moved to ANT2");
+	CHECK(strstr(antdiv_stub.log, "ant_now_B rssi_A=-40") != NULL);
+
+	/* No samples on ANT2 yet, so the way back has nothing to report. */
+	antdiv_stub.log_len = 0;
+	antdiv_stub.log[0] = '\0';
+	antenna_div_set_mode(ANTENNA_DIV_MODE_LOCK_ANT1);
+	printf("%s", antdiv_stub.log);
+
+	CHECK(strstr(antdiv_stub.log, "ant_now_A rssi_B=na") != NULL);
+}
+
 int main(void)
 {
 	printf("antenna_div hardware simulator (real src/connection/antenna_div.c + stub)\n");
@@ -925,6 +955,7 @@ int main(void)
 	test_status_empty_antenna();
 	test_status_delta_sign();
 	test_status_no_samples();
+	test_ant_now_reports_rssi();
 	test_traffic();
 	test_auto_switches_to_stronger_port();
 	test_auto_ignores_small_difference();

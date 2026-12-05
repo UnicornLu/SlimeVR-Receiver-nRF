@@ -189,8 +189,9 @@ only printed when both sides have samples. The integer q3 EMA has a 3 q3
 (0.375 dB) deadband, well below the 2 dB shadowing of a real link.
 
 The console also accepts `set_ant_A`, `set_ant_B` and `set_ant_auto` (`antdiv
-auto` does the same). Any real GPIO change prints `ant_now_A` / `ant_now_B`, and
-`info` appends `ant_mode: set_ant_A|set_ant_B|set_ant_auto|set_ant_off`.
+auto` does the same). Any real GPIO change prints `ant_now_A` / `ant_now_B` plus
+the average RSSI measured on the port being left, for example
+`ant_now_B rssi_A=-43` (`rssi_A=na` until that port has samples), and `info` appends `ant_mode: set_ant_A|set_ant_B|set_ant_auto|set_ant_off`.
 
 `antdiv status` in adaptive mode adds one line with the phase, champion, last
 winner, valid trackers, support percentage, median delta, round/switch/deferral

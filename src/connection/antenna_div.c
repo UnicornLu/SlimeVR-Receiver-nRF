@@ -126,6 +126,36 @@ static const char *auto_phase_name(enum auto_phase phase)
 	}
 }
 
+/*
+ * Average RSSI (dBm) measured on one port across the active trackers.
+ *
+ * A measurement dwell always ends on the port that was just heard, so
+ * reporting that port at the instant ANT_SEL changes puts one fresh number on
+ * the CDC console per dwell. The EMA is kept in q3, hence the rounding.
+ */
+static bool port_rssi_db(uint8_t ant, int *dbm)
+{
+	int32_t sum_q3 = 0;
+	uint16_t count = 0U;
+
+	for (uint8_t i = 0U; i < ANTENNA_DIV_TRACKERS; i++) {
+		const struct antenna_div_tracker *tracker = &ant_stats.tracker[i];
+
+		if (!tracker->seen || tracker->samples[ant] == 0U) {
+			continue;
+		}
+		sum_q3 += antenna_div_policy_ema_q3(tracker, ant);
+		count++;
+	}
+
+	if (count == 0U) {
+		return false;
+	}
+
+	*dbm = (int)((sum_q3 >= 0) ? ((sum_q3 + 4) / 8) : ((sum_q3 - 4) / 8));
+	return true;
+}
+
 static void apply_antenna(uint8_t ant)
 {
 	uint8_t target = (ant != 0U) ? 1U : 0U;
@@ -148,8 +178,18 @@ static void apply_antenna(uint8_t ant)
 #endif
 
 	if (target != current_ant) {
-		/* CDC feedback: every real antenna switch reports the new level. */
-		printk("ant_now_%s\n", target != 0U ? "B" : "A");
+		/*
+		 * CDC feedback: report the new level and the RSSI measured on the
+		 * port being left, so every switch carries its own evidence.
+		 */
+		const char *from = (current_ant != 0U) ? "B" : "A";
+		int dbm = 0;
+
+		if (port_rssi_db(current_ant, &dbm)) {
+			printk("ant_now_%s rssi_%s=%d\n", target != 0U ? "B" : "A", from, dbm);
+		} else {
+			printk("ant_now_%s rssi_%s=na\n", target != 0U ? "B" : "A", from);
+		}
 	}
 
 	current_ant = target;
