@@ -8,6 +8,7 @@ on:
       - dev
       - main
       - NiNi_Slime_5883
+      - se2431l-antdiv
   create:
   workflow_dispatch:
 
