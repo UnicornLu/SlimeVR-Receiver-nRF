@@ -40,6 +40,9 @@ static void test_pick(void)
 	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_ALT, 0) == 0);
 	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_ALT, 1) == 1);
 	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_ALT, 2) == 0);
+	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_AUTO, 0) == 0);
+	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_AUTO, 1) == 1);
+	CHECK(antenna_div_policy_pick(ANTENNA_DIV_MODE_AUTO, 6) == 0);
 }
 
 static void test_first_sample(void)
@@ -110,13 +113,13 @@ static void test_saturation(void)
 	struct antenna_div_stats stats;
 
 	antenna_div_policy_reset(&stats);
-	stats.tracker[0].samples[0] = UINT16_MAX;
-	stats.tracker[0].losses[0] = UINT16_MAX;
+	stats.tracker[0].samples[0] = UINT32_MAX;
+	stats.tracker[0].losses[0] = UINT32_MAX;
 	stats.tracker[0].seen = true;
 	antenna_div_policy_note_rx(&stats, 0, 0, -50);
 	antenna_div_policy_note_loss(&stats, 0, 0);
-	CHECK(stats.tracker[0].samples[0] == UINT16_MAX);
-	CHECK(stats.tracker[0].losses[0] == UINT16_MAX);
+	CHECK(stats.tracker[0].samples[0] == UINT32_MAX);
+	CHECK(stats.tracker[0].losses[0] == UINT32_MAX);
 }
 
 static void test_invalid_input(void)
@@ -158,7 +161,201 @@ static void test_mode_names(void)
 	CHECK(strcmp(antenna_div_mode_name(ANTENNA_DIV_MODE_LOCK_ANT2), "ant2") == 0);
 	CHECK(strcmp(antenna_div_mode_name(ANTENNA_DIV_MODE_WINDOW), "window") == 0);
 	CHECK(strcmp(antenna_div_mode_name(ANTENNA_DIV_MODE_ALT), "alt") == 0);
+	CHECK(strcmp(antenna_div_mode_name(ANTENNA_DIV_MODE_AUTO), "adaptive") == 0);
 	CHECK(antenna_div_mode_name((enum antenna_div_mode)99) != NULL);
+}
+
+static void feed(struct antenna_div_stats *stats, uint8_t id, uint8_t ant, int8_t rssi, int n)
+{
+	for (int i = 0; i < n; i++) {
+		antenna_div_policy_note_rx(stats, id, ant, rssi);
+	}
+}
+
+static void round_setup(struct antenna_div_stats *stats)
+{
+	memset(stats, 0, sizeof(*stats));
+	antenna_div_policy_begin_round(stats);
+}
+
+static struct antenna_div_decision decide(const struct antenna_div_stats *stats,
+					  uint8_t current_ant)
+{
+	struct antenna_div_decision d;
+
+	antenna_div_policy_decide(stats, current_ant, 16, 3, 60, &d);
+
+	return d;
+}
+
+static void test_decide_switches(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	round_setup(&stats);
+	feed(&stats, 0, 0, -70, 20);
+	feed(&stats, 0, 1, -60, 20);
+	d = decide(&stats, 0);
+	CHECK(d.winner == 2);
+	CHECK(d.valid_trackers == 1);
+	CHECK(d.support_pct == 100);
+	CHECK(d.median_delta_db == -10);
+}
+
+static void test_decide_hysteresis(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* A 2 dB difference is inside the 3 dB hysteresis: no switch. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -62, 20);
+	feed(&stats, 0, 1, -60, 20);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 1);
+	CHECK(d.median_delta_db == -2);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_min_samples(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* 8 frames per dwell is below the 16 frame floor: no vote. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -70, 8);
+	feed(&stats, 0, 1, -60, 8);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 0);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_majority(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* Two trackers prefer ANT2 by 10 dB, one prefers ANT1 by 15 dB. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -70, 20);
+	feed(&stats, 0, 1, -60, 20);
+	feed(&stats, 1, 0, -70, 20);
+	feed(&stats, 1, 1, -60, 20);
+	feed(&stats, 2, 0, -55, 20);
+	feed(&stats, 2, 1, -70, 20);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 3);
+	CHECK(d.support_pct == 66);
+	CHECK(d.median_delta_db == -10);
+	CHECK(d.winner == 2);
+}
+
+static void test_decide_support_too_low(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* ANT2 holds 30 of 70 weight, so ANT1 leads with 57% of the vote: it
+	 * wins the count but misses the 60% majority, so nothing is adopted. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -70, 30);
+	feed(&stats, 0, 1, -60, 30);
+	feed(&stats, 1, 0, -55, 20);
+	feed(&stats, 1, 1, -70, 20);
+	feed(&stats, 2, 0, -55, 20);
+	feed(&stats, 2, 1, -70, 20);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 3);
+	CHECK(d.support_pct == 57);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_loss_veto(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* ANT1 is 10 dB stronger but drops half its frames: no vote for it. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -60, 20);
+	feed(&stats, 0, 1, -70, 20);
+	for (int i = 0; i < 10; i++) {
+		antenna_div_policy_note_loss(&stats, 0, 0);
+	}
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 1);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_keeps_incumbent_on_tie(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	round_setup(&stats);
+	feed(&stats, 0, 0, -60, 20);
+	feed(&stats, 0, 1, -70, 20);
+	feed(&stats, 1, 0, -70, 20);
+	feed(&stats, 1, 1, -60, 20);
+	d = decide(&stats, 1);
+	CHECK(d.valid_trackers == 2);
+	CHECK(d.support_pct == 50);
+	CHECK(d.winner == 0);
+}
+static void test_decide_even_median_rejects_mirrored_evidence(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* Two trackers: +3 dB with weight 60 votes ANT1, -25 dB with weight 20
+	 * votes ANT2. ANT1 carries 75% of the vote, but the two middle deltas
+	 * average -11 dB, so the signed median contradicts the count. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -70, 60);
+	feed(&stats, 0, 1, -73, 60);
+	feed(&stats, 1, 0, -90, 20);
+	feed(&stats, 1, 1, -65, 20);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 2);
+	CHECK(d.support_pct == 75);
+	CHECK(d.median_delta_db == -11);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_even_median_mirror(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	/* Mirrored evidence: ANT2 wins the count with 75%, but the median is
+	 * +11 dB, so the switch must not move in either direction. */
+	round_setup(&stats);
+	feed(&stats, 0, 0, -73, 60);
+	feed(&stats, 0, 1, -70, 60);
+	feed(&stats, 1, 0, -65, 20);
+	feed(&stats, 1, 1, -90, 20);
+	d = decide(&stats, 0);
+	CHECK(d.valid_trackers == 2);
+	CHECK(d.support_pct == 75);
+	CHECK(d.median_delta_db == 11);
+	CHECK(d.winner == 0);
+}
+
+static void test_decide_tie_never_switches_at_50pct_majority(void)
+{
+	struct antenna_div_stats stats;
+	struct antenna_div_decision d;
+
+	round_setup(&stats);
+	feed(&stats, 0, 0, -60, 20);
+	feed(&stats, 0, 1, -70, 20);
+	feed(&stats, 1, 0, -70, 20);
+	feed(&stats, 1, 1, -60, 20);
+	antenna_div_policy_decide(&stats, 1, 16, 3, 50, &d);
+	CHECK(d.support_pct == 50);
+	CHECK(d.winner == 0);
 }
 
 int main(void)
@@ -172,6 +369,16 @@ int main(void)
 	test_saturation();
 	test_invalid_input();
 	test_losses();
+	test_decide_switches();
+	test_decide_hysteresis();
+	test_decide_min_samples();
+	test_decide_majority();
+	test_decide_support_too_low();
+	test_decide_loss_veto();
+	test_decide_keeps_incumbent_on_tie();
+	test_decide_even_median_rejects_mirrored_evidence();
+	test_decide_even_median_mirror();
+	test_decide_tie_never_switches_at_50pct_majority();
 	test_mode_names();
 
 	if (failures != 0) {

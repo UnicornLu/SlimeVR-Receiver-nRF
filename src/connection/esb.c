@@ -34,6 +34,7 @@
 #include "system/system.h"
 #include "data_collect.h"
 #include "esb_ota.h"
+#include "receiver_ota.h"
 #include "tracker_events.h"
 #include "tracker_event_protocol.h"
 #include "connection/antenna_div.h"
@@ -693,6 +694,43 @@ static uint8_t pairing_initial_count = 0;                 // Number of devices w
 static int64_t pairing_target_reached_time = 0;           // Time when target count was reached (for delayed exit)
 static volatile bool pairing_new_devices_blocked = false; // When true, only allow re-pairing of known devices
 #define PAIRING_EXIT_DELAY_MS 15000                       // Delay before exiting after target count reached
+
+/*
+ * Antenna diversity opens a bounded RX gap to measure or switch ports. This
+ * receiver has no radio-owner gate yet, so mirror the tracker receiver's small
+ * API: pairing, OTA and data collection are the exclusive users that may defer
+ * a measurement round, and they never stop RX from under themselves.
+ */
+bool esb_pairing_is_active(void)
+{
+	return esb_pairing;
+}
+
+bool esb_radio_operation_blocked(void)
+{
+	if (esb_pairing) {
+		return true;
+	}
+	if (esb_ota_relay_is_active() || receiver_ota_is_active() ||
+	    data_collect_is_active() || data_collect_batch_is_active()) {
+		return true;
+	}
+	return false;
+}
+
+bool esb_channel_is_busy(void)
+{
+	return false;
+}
+
+int esb_radio_operation_begin(void)
+{
+	return esb_radio_operation_blocked() ? -EBUSY : 0;
+}
+
+void esb_radio_operation_end(void)
+{
+}
 
 // Cached receiver device address (set once at init, used by ISR for pairing responses)
 static uint8_t receiver_device_addr[6] = {0};
