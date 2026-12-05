@@ -211,7 +211,7 @@ jobs:
                   {boardname: "aerorx_r1_uf2/nrf52840", filename: "SlimeNRF_AeroRX_R1_Receiver_DataCollect_CDC", with_data_collect_cdc: true},
                   {boardname: "nekonya_uf2/nrf52833", filename: "SlimeNRF_NekoNya_Receiver"},
                   {boardname: "nini_slimevr_rx_uf2/nrf52833", filename: "NiNi_Receiver"},
-                  {boardname: "nini_slimevr_drx/nrf52833", filename: "SlimeNRF_NiNi_SLIMEVR_DRX_Receiver", with_se2431l_fem: true},
+                  {boardname: "nini_slimevr_drx/nrf52833", filename: "SlimeNRF_NiNi_SLIMEVR_DRX_Receiver", with_antdiv_conf: true},
                   {boardname: "dawnrx_2_uf2/nrf52833", filename: "SlimeNRF_Dawn_Tracker_Receiver_2"},
                   {boardname: "dawnrx_2_uf2/nrf52833", filename: "SlimeNRF_Dawn_Tracker_Receiver_2_DataCollect_CDC", with_data_collect_cdc: true},
                   {boardname: "foxdongle33_uf2/nrf52833", filename: "SlimeNRF_FoxDongle33_Receiver"},
@@ -306,17 +306,30 @@ jobs:
             echo "Repo dir not found: $REPO_DIR; fallback to SlimeNRF-CI"
             REPO_DIR="SlimeNRF-CI"
           fi
-          EXTRA_CMAKE_ARGS=()
+          # Conf files and DT overlays are accumulated as lists: a board may need
+          # both the data-collect and the FEM fragment, and repeated -D flags
+          # would silently make the last one win.
+          join_list() { local IFS=';'; echo "$*"; }
+          EXTRA_CONF_FILES=()
+          EXTRA_DTC_OVERLAYS=()
           if [ "${{ matrix.boards.with_data_collect_cdc }}" = "true" ]; then
-            EXTRA_CMAKE_ARGS+=(
-              -DEXTRA_CONF_FILE=boards/data_collect_cdc.conf
-              -DEXTRA_DTC_OVERLAY_FILE=boards/data_collect_cdc.overlay
-            )
+            EXTRA_CONF_FILES+=(boards/data_collect_cdc.conf)
+            EXTRA_DTC_OVERLAYS+=(boards/data_collect_cdc.overlay)
           fi
           if [ "${{ matrix.boards.with_se2431l_fem }}" = "true" ]; then
-            EXTRA_CMAKE_ARGS+=(
-              -DEXTRA_CONF_FILE=docs/overlays/se2431l-fem.conf
-            )
+            EXTRA_CONF_FILES+=(docs/overlays/se2431l-fem.conf)
+          fi
+          # DRX boards already carry the FEM/antdiv nodes in their own DTS, so
+          # they only need the config fragment.
+          if [ "${{ matrix.boards.with_antdiv_conf }}" = "true" ]; then
+            EXTRA_CONF_FILES+=(docs/overlays/se2431l-fem.conf)
+          fi
+          EXTRA_CMAKE_ARGS=()
+          if [ ${#EXTRA_CONF_FILES[@]} -gt 0 ]; then
+            EXTRA_CMAKE_ARGS+=("-DEXTRA_CONF_FILE=$(join_list "${EXTRA_CONF_FILES[@]}")")
+          fi
+          if [ ${#EXTRA_DTC_OVERLAYS[@]} -gt 0 ]; then
+            EXTRA_CMAKE_ARGS+=("-DEXTRA_DTC_OVERLAY_FILE=$(join_list "${EXTRA_DTC_OVERLAYS[@]}")")
           fi
           rm -rf "$REPO_DIR/build"
           west build \
