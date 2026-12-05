@@ -210,6 +210,7 @@ jobs:
                   {boardname: "aerorx_r1_uf2/nrf52840", filename: "SlimeNRF_AeroRX_R1_Receiver_DataCollect_CDC", with_data_collect_cdc: true},
                   {boardname: "nekonya_uf2/nrf52833", filename: "SlimeNRF_NekoNya_Receiver"},
                   {boardname: "nini_slimevr_rx_uf2/nrf52833", filename: "NiNi_Receiver"},
+                  {boardname: "nini_slimevr_drx/nrf52833", filename: "SlimeNRF_NiNi_SLIMEVR_DRX_Receiver", with_se2431l_fem: true},
                   {boardname: "dawnrx_2_uf2/nrf52833", filename: "SlimeNRF_Dawn_Tracker_Receiver_2"},
                   {boardname: "dawnrx_2_uf2/nrf52833", filename: "SlimeNRF_Dawn_Tracker_Receiver_2_DataCollect_CDC", with_data_collect_cdc: true},
                   {boardname: "foxdongle33_uf2/nrf52833", filename: "SlimeNRF_FoxDongle33_Receiver"},
@@ -309,6 +310,11 @@ jobs:
             EXTRA_CMAKE_ARGS+=(
               -DEXTRA_CONF_FILE=boards/data_collect_cdc.conf
               -DEXTRA_DTC_OVERLAY_FILE=boards/data_collect_cdc.overlay
+            )
+          fi
+          if [ "${{ matrix.boards.with_se2431l_fem }}" = "true" ]; then
+            EXTRA_CMAKE_ARGS+=(
+              -DEXTRA_CONF_FILE=docs/overlays/se2431l-fem.conf
             )
           fi
           rm -rf "$REPO_DIR/build"

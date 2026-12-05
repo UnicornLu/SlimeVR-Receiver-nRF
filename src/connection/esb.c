@@ -36,8 +36,17 @@
 #include "esb_ota.h"
 #include "tracker_events.h"
 #include "tracker_event_protocol.h"
+#include "connection/antenna_div.h"
 
 LOG_MODULE_REGISTER(esb_event, LOG_LEVEL_INF);
+
+#if defined(CONFIG_ANT_DIV) && (CONFIG_ANT_DIV_PA_GAIN_DB > 0)
+/* CONFIG_RADIO_TX_POWER is the target power at the FEM output (MPSL splits it into
+ * a radio port level and PA control). Keep the port level inside the nRF52 range. */
+BUILD_ASSERT((CONFIG_RADIO_TX_POWER - CONFIG_ANT_DIV_PA_GAIN_DB) <=
+		     CONFIG_ANT_DIV_MAX_NRF_TX_POWER_DBM,
+	     "Radio port power (CONFIG_RADIO_TX_POWER - CONFIG_ANT_DIV_PA_GAIN_DB) exceeds CONFIG_ANT_DIV_MAX_NRF_TX_POWER_DBM; lower CONFIG_RADIO_TX_POWER or the PA gain");
+#endif
 
 //|type    |description
 //|RX  CRC8|pairing
@@ -2399,6 +2408,11 @@ void event_handler(struct esb_evt const *event)
 				uint8_t received_sequence = rx_payload.data[16];
 				int seq_result = check_packet_sequence(tracker_id, received_sequence);
 				tdma_shadow_observe(tracker_id, TDMA_SHADOW_EVIDENCE_DATA);
+				if (seq_result == 0 || seq_result == 1) {
+					/* Antenna diversity measurement: only credit frames this radio
+					 * actually received on the currently selected antenna. */
+					antenna_div_note_packet(tracker_id, (int8_t)rx_payload.rssi, seq_result == 1);
+				}
 				// Decide whether to forward the packet based on the sequence check result
 				// seq_result: 0=normal, 1=potential loss, 2=out of order, 3=reboot, 4=duplicate
 				if (seq_result == 4) {
@@ -2546,6 +2560,11 @@ void event_handler(struct esb_evt const *event)
 				uint8_t received_sequence = rx_payload.data[rx_payload.length - 1];
 				int seq_result = check_packet_sequence(tracker_id, received_sequence);
 				tdma_shadow_observe(tracker_id, TDMA_SHADOW_EVIDENCE_DATA);
+				if (seq_result == 0 || seq_result == 1) {
+					/* Antenna diversity measurement: only credit frames this radio
+					 * actually received on the currently selected antenna. */
+					antenna_div_note_packet(tracker_id, (int8_t)rx_payload.rssi, seq_result == 1);
+				}
 				/* seq_result: 0=normal, 1=potential loss, 2=out of order, 3=reboot, 4=duplicate */
 				if (seq_result == 4) {
 					LOG_WRN("TRK %d: Duplicate composite packet seq=%d, dropped", tracker_id, received_sequence);
@@ -3956,6 +3975,7 @@ static void esb_thread(void)
 
 	while (1) {
 		tracker_events_process(k_uptime_get_32());
+		antenna_div_service();
 		// Process new device pairing requests (non-blocking)
 		if (esb_pairing) {
 			process_pairing_queue();
